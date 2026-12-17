@@ -21,6 +21,7 @@ function drained(res, signal, stallMs) {
 export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queueWaitMs = 4000, stallTimeoutMs = 120000, log = (msg) => console.log(msg) }) {
   const gate = new Gate(maxStreams);
   const stats = { started: 0, completed: 0, interrupted: 0, failed: 0, rejectedBusy: 0, bytesOut: 0 };
+  const currentStreams = new Map();
   const startedAt = Date.now();
   const authorized = (req) => {
     const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -52,7 +53,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
     const peer = { t: payload.p.t, id: String(payload.p.id), h: payload.p.h === undefined ? undefined : String(payload.p.h), u: payload.p.u };
     const ac = new AbortController(), onClose = () => ac.abort();
     res.on("close", onClose); if (res.destroyed) ac.abort();
-    let release = null, sent = 0, expected = 0; const t0 = Date.now();
+    let release = null, sent = 0, expected = 0, streamId; const t0 = Date.now();
     try {
       release = await gate.acquire(queueWaitMs, ac.signal);
       if (!release) { if (ac.signal.aborted) return; stats.rejectedBusy++; return plain(res, 503, { "Retry-After": "2" }); }
@@ -64,12 +65,16 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
       const r = parseRange(req.headers.range, size);
       if (r === "invalid") return plain(res, 416, { "Content-Range": `bytes */${size}` });
       const start = r ? r.start : 0, end = r ? r.end : size - 1; expected = end - start + 1;
-      stats.started++; log(`[Delivery] start · ${r ? `bytes ${start}-${end}` : "full file"} · ${formatBytes(expected)}`);
+      stats.started++;
+      streamId = `${Date.now()}-${stats.started}-${Math.random().toString(36).slice(2, 8)}`;
+      const current = { id: streamId, title: String(payload.t || "Unknown track"), artist: String(payload.a || ""), startedAt: new Date().toISOString(), bytesSent: 0, expectedBytes: expected, range: r ? `${start}-${end}` : "full file" };
+      currentStreams.set(streamId, current);
+      log(`[Delivery] start · ${current.artist ? `${current.artist} — ` : ""}${current.title} · ${r ? `bytes ${start}-${end}` : "full file"} · ${formatBytes(expected)}`);
       res.writeHead(r ? 206 : 200, audioHeaders(file.mime || payload.c, size, r)); res.flushHeaders();
       const refresh = () => streamer.resolve(peer, payload.m, { fresh: true });
       for await (const chunk of streamer.read(file, start, end, { signal: ac.signal, refresh })) {
         if (ac.signal.aborted) break;
-        sent += chunk.length; stats.bytesOut += chunk.length;
+        sent += chunk.length; stats.bytesOut += chunk.length; current.bytesSent = sent;
         if (!res.write(chunk)) await drained(res, ac.signal, stallTimeoutMs);
       }
       if (sent < expected) { stats.interrupted++; log(`[Delivery] stopped by player · sent ${formatBytes(sent)} of ${formatBytes(expected)}`); return; }
@@ -78,7 +83,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
       if (ac.signal.aborted || e?.stalled) { stats.interrupted++; log(`[Delivery] stopped · ${e?.stalled ? "player idle" : "player disconnected"} · sent ${formatBytes(sent)}`); res.destroy(); return; }
       const err = streamer.toDeliveryError(e); stats.failed++; log(`[Delivery] failed · ${err.code} · sent ${formatBytes(sent)}`);
       if (!res.headersSent) plain(res, err.status, err.retryAfter ? { "Retry-After": String(err.retryAfter) } : {}); else res.destroy();
-    } finally { res.off("close", onClose); release?.(); }
+    } finally { if (typeof streamId !== "undefined") currentStreams.delete(streamId); res.off("close", onClose); release?.(); }
   }
   function handle(req, res) {
     const url = String(req.url || ""), q = url.indexOf("?"), path = q < 0 ? url : url.slice(0, q);
@@ -94,6 +99,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
         ok: true, role: "delivery", ready: Boolean(streamer.ready),
         streams: { active: gate.active, max: gate.max, queued: gate.queued },
         totals: { ...stats },
+        currentStreams: [...currentStreams.values()],
         memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed) },
         uptimeSec: Math.round((Date.now() - startedAt) / 1000)
       });

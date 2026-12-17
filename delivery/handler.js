@@ -41,12 +41,25 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
     }
     return null;
   };
+  const cgroupCpuLimitCores = () => {
+    try {
+      const [quotaRaw, periodRaw] = readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\\s+/);
+      const quota = Number(quotaRaw), period = Number(periodRaw);
+      return quotaRaw !== "max" && quota > 0 && period > 0 ? quota / period : null;
+    } catch { return null; }
+  };
   const sampleCpu = () => {
     const now = process.hrtime.bigint(), usage = process.cpuUsage();
     const elapsedUs = Number(now - cpuPrevious.at) / 1000;
     const cpuUs = (usage.user - cpuPrevious.usage.user) + (usage.system - cpuPrevious.usage.system);
     cpuPrevious = { usage, at: now };
-    return { percent: elapsedUs > 0 ? Number(Math.max(0, cpuUs / elapsedUs * 100).toFixed(1)) : null, scope: "process", sampledAt: new Date().toISOString() };
+    const percent = elapsedUs > 0 ? Math.max(0, cpuUs / elapsedUs * 100) : null;
+    const limitCores = cgroupCpuLimitCores();
+    return {
+      percent: percent === null ? null : Number(percent.toFixed(1)),
+      percentOfLimit: percent === null || !limitCores ? null : Number((percent / limitCores).toFixed(1)),
+      limitCores, scope: "process", sampledAt: new Date().toISOString()
+    };
   };
   const authorized = (req) => {
     const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");

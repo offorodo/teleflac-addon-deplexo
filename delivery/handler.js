@@ -150,7 +150,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
         recent: [...recent],
         currentStreams: [...currentStreams.values()],
         cpu, cpuPercent: cpu.percent,
-        memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), externalMB: mb(m.external) },
+        memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), externalMB: mb(m.external), limitBytes: cgroupMemoryLimitBytes() },
         uptimeSec: Math.round((Date.now() - startedAt) / 1000)
       });
       res.writeHead(200, { ...baseHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" });

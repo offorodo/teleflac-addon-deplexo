@@ -27,6 +27,14 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
   const UNIQUE_CAP = 100000;
   let uniqueTracksCapped = false;
   const startedAt = Date.now();
+  let cpuPrevious = { usage: process.cpuUsage(), at: process.hrtime.bigint() };
+  const sampleCpu = () => {
+    const now = process.hrtime.bigint(), usage = process.cpuUsage();
+    const elapsedUs = Number(now - cpuPrevious.at) / 1000;
+    const cpuUs = (usage.user - cpuPrevious.usage.user) + (usage.system - cpuPrevious.usage.system);
+    cpuPrevious = { usage, at: now };
+    return { percent: elapsedUs > 0 ? Number(Math.max(0, cpuUs / elapsedUs * 100).toFixed(1)) : null, scope: "process", sampledAt: new Date().toISOString() };
+  };
   const authorized = (req) => {
     const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     const a = Buffer.from(supplied);
@@ -36,11 +44,12 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
   const baseHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges", "X-Content-Type-Options": "nosniff" };
   const plain = (res, status, extra = {}) => { res.writeHead(status, { ...baseHeaders, "Cache-Control": "no-store", "Content-Length": "0", ...extra }); res.end(); };
   const health = (req, res, strict) => {
-    const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576 * 10) / 10, ready = Boolean(streamer.ready);
+    const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576 * 10) / 10, ready = Boolean(streamer.ready), cpu = sampleCpu();
     const body = JSON.stringify({ ok: true, role: "delivery", ready,
       telegram: { connected: streamer.connected, authorized: streamer.authorized, ...(streamer.lastError ? { lastError: streamer.lastError } : {}) },
       streams: { active: gate.active, max: gate.max, queued: gate.queued },
       limits: { chunkKB: streamer.chunk / 1024, prefetchChunks: streamer.prefetch },
+      cpu, cpuPercent: cpu.percent,
       memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), externalMB: mb(m.external) },
       totals: { ...stats, bytesOut: undefined, bytesOutMB: mb(stats.bytesOut) }, uptimeSec: Math.round((Date.now() - startedAt) / 1000) });
     res.writeHead(strict && !ready ? 503 : 200, { ...baseHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -105,7 +114,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
     if (isHealth) { health(req, res, q >= 0 && /(^|&)strict=1(&|$)/.test(url.slice(q + 1))); return true; }
     if (isStats) {
       if (!authorized(req)) { plain(res, 401); return true; }
-      const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576 * 10) / 10;
+      const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576 * 10) / 10, cpu = sampleCpu();
       const body = JSON.stringify({
         ok: true, role: "delivery", ready: Boolean(streamer.ready),
         streams: { active: gate.active, max: gate.max, queued: gate.queued },
@@ -114,7 +123,8 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
         uniqueTracksCapped,
         recent: [...recent],
         currentStreams: [...currentStreams.values()],
-        memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed) },
+        cpu, cpuPercent: cpu.percent,
+        memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), externalMB: mb(m.external) },
         uptimeSec: Math.round((Date.now() - startedAt) / 1000)
       });
       res.writeHead(200, { ...baseHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" });

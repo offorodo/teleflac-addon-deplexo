@@ -23,4 +23,6 @@ test("delivery stats expose live process CPU and RAM samples", async (t) => {
   assert.equal(stats.cpu.scope, "process");
   assert.ok(stats.memory.rssMB > 0);
   assert.ok(stats.memory.heapUsedMB > 0);
+  assert.ok(Object.hasOwn(stats.memory, "limitBytes"), "container memory limit field is present");
+  assert.ok(stats.memory.limitBytes === null || (Number.isFinite(stats.memory.limitBytes) && stats.memory.limitBytes > 0));
 });

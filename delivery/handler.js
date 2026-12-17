@@ -22,6 +22,10 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
   const gate = new Gate(maxStreams);
   const stats = { started: 0, completed: 0, interrupted: 0, failed: 0, rejectedBusy: 0, bytesOut: 0 };
   const currentStreams = new Map();
+  const recent = [];
+  const uniqueDone = new Set();
+  const UNIQUE_CAP = 100000;
+  let uniqueTracksCapped = false;
   const startedAt = Date.now();
   const authorized = (req) => {
     const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -54,6 +58,10 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
     const ac = new AbortController(), onClose = () => ac.abort();
     res.on("close", onClose); if (res.destroyed) ac.abort();
     let release = null, sent = 0, expected = 0, streamId; const t0 = Date.now();
+    const remember = (status) => {
+      recent.unshift({ at: new Date().toISOString(), status, title: String(payload.t || "Unknown track"), artist: String(payload.a || ""), bytesSent: sent, expectedBytes: expected, ms: Date.now() - t0 });
+      if (recent.length > 20) recent.length = 20;
+    };
     try {
       release = await gate.acquire(queueWaitMs, ac.signal);
       if (!release) { if (ac.signal.aborted) return; stats.rejectedBusy++; return plain(res, 503, { "Retry-After": "2" }); }
@@ -77,11 +85,14 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
         sent += chunk.length; stats.bytesOut += chunk.length; current.bytesSent = sent;
         if (!res.write(chunk)) await drained(res, ac.signal, stallTimeoutMs);
       }
-      if (sent < expected) { stats.interrupted++; log(`[Delivery] stopped by player · sent ${formatBytes(sent)} of ${formatBytes(expected)}`); return; }
-      stats.completed++; log(`[Delivery] done · ${formatBytes(sent)} · ${Date.now() - t0} ms`); res.end();
+      if (sent < expected) { stats.interrupted++; remember("interrupted"); log(`[Delivery] stopped by player · sent ${formatBytes(sent)} of ${formatBytes(expected)}`); return; }
+      stats.completed++; remember("completed");
+      const uniqueKey = `${peer.t}:${peer.id}:${payload.m}`;
+      if (uniqueDone.size < UNIQUE_CAP) uniqueDone.add(uniqueKey); else if (!uniqueDone.has(uniqueKey)) uniqueTracksCapped = true;
+      log(`[Delivery] done · ${formatBytes(sent)} · ${Date.now() - t0} ms`); res.end();
     } catch (e) {
-      if (ac.signal.aborted || e?.stalled) { stats.interrupted++; log(`[Delivery] stopped · ${e?.stalled ? "player idle" : "player disconnected"} · sent ${formatBytes(sent)}`); res.destroy(); return; }
-      const err = streamer.toDeliveryError(e); stats.failed++; log(`[Delivery] failed · ${err.code} · sent ${formatBytes(sent)}`);
+      if (ac.signal.aborted || e?.stalled) { stats.interrupted++; if (streamId) remember("interrupted"); log(`[Delivery] stopped · ${e?.stalled ? "player idle" : "player disconnected"} · sent ${formatBytes(sent)}`); res.destroy(); return; }
+      const err = streamer.toDeliveryError(e); stats.failed++; remember("failed"); log(`[Delivery] failed · ${err.code} · sent ${formatBytes(sent)}`);
       if (!res.headersSent) plain(res, err.status, err.retryAfter ? { "Retry-After": String(err.retryAfter) } : {}); else res.destroy();
     } finally { if (typeof streamId !== "undefined") currentStreams.delete(streamId); res.off("close", onClose); release?.(); }
   }
@@ -99,6 +110,9 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
         ok: true, role: "delivery", ready: Boolean(streamer.ready),
         streams: { active: gate.active, max: gate.max, queued: gate.queued },
         totals: { ...stats },
+        uniqueTracks: uniqueDone.size,
+        uniqueTracksCapped,
+        recent: [...recent],
         currentStreams: [...currentStreams.values()],
         memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed) },
         uptimeSec: Math.round((Date.now() - startedAt) / 1000)

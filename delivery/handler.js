@@ -85,7 +85,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
         sent += chunk.length; stats.bytesOut += chunk.length; current.bytesSent = sent;
         if (!res.write(chunk)) await drained(res, ac.signal, stallTimeoutMs);
       }
-      if (sent < expected) { stats.interrupted++; remember("interrupted"); log(`[Delivery] stopped by player · sent ${formatBytes(sent)} of ${formatBytes(expected)}`); return; }
+      if (sent < expected) { stats.interrupted++; remember("interrupted"); log(`[Delivery] stopped by player · sent ${formatBytes(sent)} of ${formatBytes(expected)}`); if (!res.destroyed) res.destroy(); return; }
       stats.completed++; remember("completed");
       const uniqueKey = `${peer.t}:${peer.id}:${payload.m}`;
       if (uniqueDone.size < UNIQUE_CAP) uniqueDone.add(uniqueKey); else if (!uniqueDone.has(uniqueKey)) uniqueTracksCapped = true;

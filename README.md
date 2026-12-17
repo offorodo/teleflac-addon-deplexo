@@ -60,8 +60,8 @@ The Telegram API ID and API hash can be the same on both services. They identify
 Generate the Deplexo session on your own computer:
 
 ```bash
-git clone https://github.com/offorodo/teleflac-new-deplexo.git
-cd teleflac-new-deplexo
+git clone https://github.com/offorodo/teleflac-addon-deplexo.git
+cd teleflac-addon-deplexo
 npm install
 TG_API_ID=your_api_id TG_API_HASH=your_api_hash npm run delivery:login
 ```
@@ -86,7 +86,7 @@ In the separate Render service for `offorodo/teleflac-new`, set:
 
 | Variable | Value |
 |---|---|
-| `DELIVERY_URL` | `https://offorodo-addon.de.deplexo.com` (base URL only; no trailing slash or route) |
+| `DELIVERY_URL` | `https://your-deplexo-delivery-domain` (base URL only; no trailing slash or route) |
 | `STREAM_TOKEN_KEY` | Same exact value as Deplexo |
 
 Keep Render's existing `TG_SESSION`, `TG_CHANNELS`, `ADDON_SECRET`, `TG_API_ID` and `TG_API_HASH`. Do not put `TG_STREAM_SESSION` on Render or replace `TG_SESSION`. Add the Render manifest URL to BitChord; do not add the Deplexo URL as an addon.
@@ -95,11 +95,11 @@ Keep Render's existing `TG_SESSION`, `TG_CHANNELS`, `ADDON_SECRET`, `TG_API_ID` 
 
 Open:
 
-`https://offorodo-addon.de.deplexo.com/delivery/health?strict=1`
+`https://your-deplexo-delivery-domain/delivery/health?strict=1`
 
 A healthy response includes `ok: true`, `ready: true`, `telegram.connected: true` and `telegram.authorized: true`.
 
-The root URL `https://offorodo-addon.de.deplexo.com/` may return `not_found`; this is expected because there is no homepage route. Do not put the health path in Render's `DELIVERY_URL`.
+The root URL `https://your-deplexo-delivery-domain/` may return `not_found`; this is expected because there is no homepage route. Do not put the health path in Render's `DELIVERY_URL`.
 
 ## Streaming
 
@@ -114,7 +114,7 @@ Render signs tokens in `src/token.js`; this service verifies them in `delivery/t
 ## Verify real playback
 
 1. Confirm this health check is ready.
-2. Confirm Render logs show `[Startup] Audio delivery: https://offorodo-addon.de.deplexo.com`.
+2. Confirm Render logs show `[Startup] Audio delivery: https://your-deplexo-delivery-domain`.
 3. Search for a Telegram track in BitChord and play it.
 4. Check Deplexo health/logs: `totals.started` and `bytesOutMB` should increase; `completed` should increase after a requested range finishes.
 5. Check for `[Delivery] start`, `[Delivery] done`, `[Delivery] stopped` or `[Delivery] failed` in Deplexo logs. Seeking/stopping can cause an interruption and is not automatically an error.

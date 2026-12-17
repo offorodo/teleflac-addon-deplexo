@@ -1,0 +1,17 @@
+{
+  "name": "teleflac-new-deplexo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Telegram audio delivery service for TeleFLAC on Deplexo",
+  "scripts": {
+    "start": "node server.js",
+    "delivery:login": "node delivery/login.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "big-integer": "1.6.52",
+    "telegram": "2.26.22"
+  }
+}

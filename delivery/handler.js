@@ -23,7 +23,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
   const stats = { started: 0, completed: 0, interrupted: 0, failed: 0, rejectedBusy: 0, bytesOut: 0 };
   const startedAt = Date.now();
   const authorized = (req) => {
-    const supplied = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+    const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     const a = Buffer.from(supplied);
     const b = Buffer.from(tokenKey);
     return a.length === b.length && timingSafeEqual(a, b);

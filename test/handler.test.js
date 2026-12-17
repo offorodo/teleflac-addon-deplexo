@@ -1,0 +1,26 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createDeliveryHandler } from "../delivery/handler.js";
+
+test("delivery stats expose live process CPU and RAM samples", async (t) => {
+  const tokenKey = "test-stream-token-key-with-enough-length";
+  const { handle } = createDeliveryHandler({
+    tokenKey,
+    streamer: { ready: true, connected: true, authorized: true, chunk: 128 * 1024, prefetch: 0 },
+  });
+  const server = createServer((req, res) => {
+    if (!handle(req, res)) { res.writeHead(404); res.end(); }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const response = await fetch("http://127.0.0.1:" + server.address().port + "/delivery/stats", {
+    headers: { Authorization: "Bearer " + tokenKey },
+  });
+  assert.equal(response.status, 200);
+  const stats = await response.json();
+  assert.equal(typeof stats.cpuPercent, "number");
+  assert.equal(stats.cpu.scope, "process");
+  assert.ok(stats.memory.rssMB > 0);
+  assert.ok(stats.memory.heapUsedMB > 0);
+});

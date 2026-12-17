@@ -73,12 +73,17 @@ export class TelegramStreamer {
     return { location: new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: "" }), dcId: doc.dcId, size: Number(doc.size), mime: doc.mimeType || "" };
   }
   async #fetchMessage(peer, msgId) {
-    const ids = [new Api.InputMessageID({ id: Number(msgId) })];
+    // Resolve the exact Telegram peer for every message lookup. messages.getMessages
+    // without a peer is not sufficient for ordinary chats and user dialogs.
+    const entity = peer.t === "channel"
+      ? new Api.InputPeerChannel({ channelId: bigInt(peer.id), accessHash: bigInt(peer.h) })
+      : peer.t === "chat"
+        ? new Api.InputPeerChat({ chatId: bigInt(peer.id) })
+        : new Api.InputPeerUser({ userId: bigInt(peer.id), accessHash: bigInt(peer.h) });
     try {
-      const res = peer.t === "channel"
-        ? await this.client.invoke(new Api.channels.GetMessages({ channel: new Api.InputChannel({ channelId: bigInt(peer.id), accessHash: bigInt(peer.h) }), id: ids }))
-        : await this.client.invoke(new Api.messages.GetMessages({ id: ids }));
-      const m = res?.messages?.[0]; if (m && m.className === "Message") return m;
+      const messages = await this.client.getMessages(entity, { ids: [Number(msgId)] });
+      const m = messages?.[0];
+      if (m && m.className === "Message") return m;
       throw new DeliveryError("not_found", "message not found", 404);
     } catch (e) {
       if (peer.t !== "channel" || !PEER_UNKNOWN.test(errText(e))) throw e;

@@ -1,6 +1,7 @@
 import { openToken } from "./token.js";
 import { parseRange, formatBytes } from "./range.js";
 import { Gate } from "./gate.js";
+import { timingSafeEqual } from "node:crypto";
 const PEER_TYPES = new Set(["channel", "chat", "user"]);
 const DIGITS = /^\d{1,20}$/;
 const SIGNED = /^-?\d{1,20}$/;
@@ -21,6 +22,12 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
   const gate = new Gate(maxStreams);
   const stats = { started: 0, completed: 0, interrupted: 0, failed: 0, rejectedBusy: 0, bytesOut: 0 };
   const startedAt = Date.now();
+  const authorized = (req) => {
+    const supplied = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+    const a = Buffer.from(supplied);
+    const b = Buffer.from(tokenKey);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
   const baseHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges", "X-Content-Type-Options": "nosniff" };
   const plain = (res, status, extra = {}) => { res.writeHead(status, { ...baseHeaders, "Cache-Control": "no-store", "Content-Length": "0", ...extra }); res.end(); };
   const health = (req, res, strict) => {
@@ -74,11 +81,26 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
     } finally { res.off("close", onClose); release?.(); }
   }
   function handle(req, res) {
-    const url = String(req.url || ""), q = url.indexOf("?"), path = q < 0 ? url : url.slice(0, q), isHealth = path === "/delivery/health";
-    if (!isHealth && !path.startsWith("/a/")) return false;
+    const url = String(req.url || ""), q = url.indexOf("?"), path = q < 0 ? url : url.slice(0, q);
+    const isHealth = path === "/delivery/health", isStats = path === "/delivery/stats";
+    if (!isHealth && !isStats && !path.startsWith("/a/")) return false;
     if (req.method === "OPTIONS") { plain(res, 204, { "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS", "Access-Control-Allow-Headers": "Range", "Access-Control-Max-Age": "86400" }); return true; }
     if (req.method !== "GET" && req.method !== "HEAD") { plain(res, 405, { Allow: "GET, HEAD, OPTIONS" }); return true; }
     if (isHealth) { health(req, res, q >= 0 && /(^|&)strict=1(&|$)/.test(url.slice(q + 1))); return true; }
+    if (isStats) {
+      if (!authorized(req)) { plain(res, 401); return true; }
+      const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576 * 10) / 10;
+      const body = JSON.stringify({
+        ok: true, role: "delivery", ready: Boolean(streamer.ready),
+        streams: { active: gate.active, max: gate.max, queued: gate.queued },
+        totals: { ...stats },
+        memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed) },
+        uptimeSec: Math.round((Date.now() - startedAt) / 1000)
+      });
+      res.writeHead(200, { ...baseHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(req.method === "HEAD" ? undefined : body);
+      return true;
+    }
     const m = /^\/a\/([A-Za-z0-9_-]+)$/.exec(path), t = m ? openToken(tokenKey, m[1]) : { ok: false };
     if (!t.ok) { plain(res, t.reason === "expired" ? 410 : 404); return true; }
     if (!validPayload(t.payload)) { plain(res, 404); return true; }

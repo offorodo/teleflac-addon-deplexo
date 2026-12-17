@@ -21,6 +21,9 @@ test("delivery stats expose live process CPU and RAM samples", async (t) => {
   const stats = await response.json();
   assert.equal(typeof stats.cpuPercent, "number");
   assert.equal(stats.cpu.scope, "process");
+  assert.ok(Object.hasOwn(stats.cpu, "percentOfLimit"), "CPU percent of container quota field is present");
+  assert.ok(stats.cpu.percentOfLimit === null || (Number.isFinite(stats.cpu.percentOfLimit) && stats.cpu.percentOfLimit >= 0));
+  assert.ok(stats.cpu.limitCores === null || (Number.isFinite(stats.cpu.limitCores) && stats.cpu.limitCores > 0));
   assert.ok(stats.memory.rssMB > 0);
   assert.ok(stats.memory.heapUsedMB > 0);
   assert.ok(Object.hasOwn(stats.memory, "limitBytes"), "container memory limit field is present");

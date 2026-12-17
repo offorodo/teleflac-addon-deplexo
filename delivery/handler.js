@@ -2,6 +2,7 @@ import { openToken } from "./token.js";
 import { parseRange, formatBytes } from "./range.js";
 import { Gate } from "./gate.js";
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 const PEER_TYPES = new Set(["channel", "chat", "user"]);
 const DIGITS = /^\d{1,20}$/;
 const SIGNED = /^-?\d{1,20}$/;
@@ -28,6 +29,18 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
   let uniqueTracksCapped = false;
   const startedAt = Date.now();
   let cpuPrevious = { usage: process.cpuUsage(), at: process.hrtime.bigint() };
+  const cgroupMemoryLimitBytes = () => {
+    for (const path of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {
+      try {
+        const raw = readFileSync(path, "utf8").trim();
+        if (raw && raw !== "max") {
+          const value = Number(raw);
+          if (Number.isFinite(value) && value > 0 && value < Number.MAX_SAFE_INTEGER) return value;
+        }
+      } catch {}
+    }
+    return null;
+  };
   const sampleCpu = () => {
     const now = process.hrtime.bigint(), usage = process.cpuUsage();
     const elapsedUs = Number(now - cpuPrevious.at) / 1000;
@@ -50,7 +63,7 @@ export function createDeliveryHandler({ tokenKey, streamer, maxStreams = 4, queu
       streams: { active: gate.active, max: gate.max, queued: gate.queued },
       limits: { chunkKB: streamer.chunk / 1024, prefetchChunks: streamer.prefetch },
       cpu, cpuPercent: cpu.percent,
-      memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), externalMB: mb(m.external) },
+      memory: { rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), externalMB: mb(m.external), limitBytes: cgroupMemoryLimitBytes() },
       totals: { ...stats, bytesOut: undefined, bytesOutMB: mb(stats.bytesOut) }, uptimeSec: Math.round((Date.now() - startedAt) / 1000) });
     res.writeHead(strict && !ready ? 503 : 200, { ...baseHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(req.method === "HEAD" ? undefined : body);
